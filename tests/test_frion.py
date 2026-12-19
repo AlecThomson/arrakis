@@ -327,6 +327,68 @@ def test_get_iono_kwargs(tmp_path: Path) -> None:
     )
     assert tomion == {"output_directory": tmp_path}
 
+    gnss = frion.get_iono_kwargs(
+        server="ftp://ftp.aiub.unibe.ch/CODE/",
+        prefix="cod",
+        formatter="ftp.aiub.unibe.ch",
+        ionex_dir=tmp_path,
+        iono_model="gnss",
+    )
+    assert gnss == {
+        "ionex_directory": tmp_path,
+        "rinex_directory": tmp_path / "rinex",
+        "sp3_directory": tmp_path / "sp3",
+        "dcb_directory": tmp_path / "dcb",
+    }
+
+
+@pytest.mark.parametrize("iono_model", frion.IONO_MODELS)
+def test_get_iono_kwargs_valid(tmp_path: Path, iono_model: str) -> None:
+    """Spinifex accepts the options Arrakis builds for every model it offers."""
+    from spinifex.ionospheric.models import parse_iono_kwargs, parse_iono_model
+
+    kwargs = frion.get_iono_kwargs(
+        server="ftp://ftp.aiub.unibe.ch/CODE/",
+        prefix="cod",
+        formatter="ftp.aiub.unibe.ch",
+        ionex_dir=tmp_path,
+        iono_model=iono_model,
+    )
+    parse_iono_kwargs(parse_iono_model(iono_model), **kwargs)
+
+
+def test_predict_worker_tries_once(
+    cutouts: Cutouts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the IONEX models fall back through the prefixes."""
+    from spinifex.exceptions import IonexError
+
+    calls: list[str] = []
+
+    def fail(**kwargs: Any) -> None:
+        calls.append(kwargs["iono_model_name"])
+        raise IonexError("no data")
+
+    monkeypatch.setattr(frion, "get_rm_from_skycoord", fail)
+    for iono_model in ("gnss", "ionex"):
+        with pytest.raises(FileNotFoundError):
+            frion.predict_worker.fn(
+                island=cutouts.island,
+                field=FIELD,
+                beam=cutouts.beam,
+                start_time=cutouts.start_time,
+                end_time=cutouts.end_time,
+                freq=cutouts.freq,
+                cutdir=cutouts.cutdir,
+                # Not AIUB, which would try a download before Spinifex
+                server="https://cddis.nasa.gov/archive/gnss/products/ionex",
+                prefix="codg",
+                formatter="cddis",
+                iono_model=iono_model,
+            )
+    assert calls.count("gnss") == 1
+    assert calls.count("ionex") > 1
+
 
 @pytest.mark.parametrize(
     ("value", "expected"),
@@ -356,6 +418,8 @@ def test_parser_spinifex_flags() -> None:
     )
     assert args.iono_model == "ionex_iri"
     assert args.spinifex_options == ["solution=rapid", "height=350 km"]
+    args = frion.frion_parser().parse_args(["--iono_model", "gnss"])
+    assert args.iono_model == "gnss"
 
 
 def test_download_aiub_ionex(tmp_path: Path) -> None:

@@ -51,6 +51,8 @@ from arrakis.utils.pipeline import generic_parser, logo_str, workdir_arg_parser
 logger.setLevel(logging.INFO)
 TQDM_OUT = TqdmToLogger(logger, level=logging.INFO)
 
+IONO_MODELS = ("ionex", "ionex_iri", "tomion", "tomion_dual", "gnss", "gnss_iri")
+
 
 class Prediction(Struct):
     """Spinifex prediction"""
@@ -124,6 +126,29 @@ def get_spinifex_server(server: str, formatter: str | None) -> tuple[str, str | 
     raise ValueError(f"Unknown IONEX server layout '{formatter or server}'")
 
 
+def get_data_directories(iono_model: str, ionex_dir: Path) -> dict[str, Path]:
+    """Keep the data of a Spinifex ionospheric model under one directory.
+
+    The GNSS models take a directory per kind of file, the others a single
+    output directory.
+
+    Args:
+        iono_model (str): Spinifex ionospheric model
+        ionex_dir (Path): Directory to keep ionospheric data in
+
+    Returns:
+        dict[str, Path]: Directory options for the model
+    """
+    if iono_model.startswith("gnss"):
+        return {
+            "ionex_directory": ionex_dir,
+            "rinex_directory": ionex_dir / "rinex",
+            "sp3_directory": ionex_dir / "sp3",
+            "dcb_directory": ionex_dir / "dcb",
+        }
+    return {"output_directory": ionex_dir}
+
+
 def get_iono_kwargs(
     server: str,
     prefix: str,
@@ -145,8 +170,8 @@ def get_iono_kwargs(
     Returns:
         dict[str, Any]: Keyword arguments for `get_rm_from_skycoord`
     """
-    iono_kwargs: dict[str, Any] = {"output_directory": ionex_dir}
-    # TOMION options reject the IONEX server settings
+    iono_kwargs: dict[str, Any] = get_data_directories(iono_model, ionex_dir)
+    # TOMION and GNSS options reject the IONEX server settings
     if iono_model.startswith("ionex"):
         name, url_stem = get_spinifex_server(server, formatter)
         # AIUB files are fetched by Arrakis and saved under CDDIS names
@@ -300,6 +325,9 @@ def predict_worker(
         for _prefix in (prefix, "codg", "jplg", "casg", "esag", "upcg", "igsg")
     ]
     prefixes_to_try = [p for p in dict.fromkeys(prefixes_to_try) if p in CENTER_NAMES]
+    # Only the IONEX models use the prefix, so the others need just one try
+    if not iono_model.startswith("ionex"):
+        prefixes_to_try = prefixes_to_try[:1]
     for _prefix in prefixes_to_try:
         iono_kwargs = get_iono_kwargs(
             server=server,
@@ -631,8 +659,9 @@ def frion_parser(parent_parser: bool = False) -> argparse.ArgumentParser:
         "--iono_model",
         type=str,
         default="ionex",
-        choices=["ionex", "ionex_iri", "tomion", "tomion_dual"],
-        help="Spinifex ionospheric model.",
+        choices=IONO_MODELS,
+        help="Spinifex ionospheric model. The gnss models fit the TEC to nearby "
+        "GNSS receivers and download their data, so they are much slower.",
     )
 
     parser.add_argument(

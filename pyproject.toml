@@ -63,7 +63,7 @@ dependencies = [
     "psycopg2-binary",
     "sqlalchemy",
     "scikit-image>=0.23",
-    "spinifex>=2.0",
+    "spinifex[gnss]>=2.1",
 ]
 
 [project.urls]
